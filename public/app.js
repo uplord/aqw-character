@@ -337,7 +337,7 @@ async function lookup(name){
  busy=true;const id=++lookupId;clearPreview();setError('');loadButton.disabled=true;loadButton.textContent='Loading…';input.setAttribute('aria-busy','true');
  showPlaceholder('Finding '+name+'…','Loading public profile and character artwork.',true);
  try{
-  const [sources,info]=await Promise.all([getSources(),fetchJSON('/api/v3/character?fresh=1&name='+encodeURIComponent(name))]);
+  const [sources,info]=await Promise.all([getSources(),fetchJSON('/api/v3/character?name='+encodeURIComponent(name))]);
   if(id!==lookupId)return;
   if(!info?.items?.armor||!info.colors)throw Error('This profile does not contain compatible character data.');
   original={body:sources.body};assets={body:sources.body};rig=sources.timeline;clip=rig.clips.find(c=>/^idle$/i.test(c.name));if(!clip)throw Error('The supplied source does not contain an idle animation.');relativeFrame=0;itemTime=0;

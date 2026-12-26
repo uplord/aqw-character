@@ -4,7 +4,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.15.1';
+const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.16.0';
 const PROFILE_ORIGIN='https://account.aq.com',ASSET_ORIGIN='https://game.aq.com',ASSET_BASE='/game/gamefiles/';
 // Background indexes and filenames come from the supplied character viewer's
 // public profile format. Restrict background requests to this known directory/list.
@@ -216,9 +216,10 @@ export function createServer({siteOrigin=process.env.SITE_ORIGIN,loadCharacter=c
   }catch(e){console.error(e.message);return send(res,e.status||502,{error:e.message||'Could not load the public character.'})}
  });
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+if(process.argv?.[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  if(!process.env.SITE_ORIGIN&&!['127.0.0.1','localhost','::1'].includes(HOST)){console.error('Set SITE_ORIGIN to your exact HTTPS site origin before binding externally.');process.exit(1)}
  const server=createServer(),url=process.env.SITE_ORIGIN||'http://127.0.0.1:'+PORT;
  server.on('error',e=>{console.error(e.code==='EADDRINUSE'?'That port is in use. Try PORT=4186 npm start.':e.message);process.exitCode=1});
  server.listen(PORT,HOST,()=>{console.log('Character Share: '+url);if(process.argv.includes('--open')&&process.platform==='darwin'){const child=spawn('open',[url],{stdio:'ignore',detached:true});child.on('error',()=>{});child.unref()}});
 }
+export {character,asset,validAssetPath,sameOriginRequest};

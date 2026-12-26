@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handle} from '../netlify/api.mjs';
+import {randomBytes} from 'node:crypto';
+const key=randomBytes(32).toString('hex');
+const profile={items:{armor:{path:'classes/M/Example.swf'}},background:null};
+const request=(path,token,cookie='',site='same-origin')=>new Request('https://viewer.example'+path,{headers:{'X-Viewer-Token':token,'Sec-Fetch-Site':site,cookie}});
+test('Netlify grant is bound to the profile, cookie and deployment',async()=>{
+ const load=async()=>profile;
+ const lookup='/api/v3/character?name=Example';
+ assert.equal((await handle(request(lookup,'netlify-viewer','','cross-site'),key,'profile',load)).status,403);
+ const response=await handle(request(lookup,'netlify-viewer'),key,'profile',load);
+ assert.deepEqual(await response.json(),profile);
+ const cookie=response.headers.get('set-cookie').split(';')[0],token=response.headers.get('x-asset-grant');
+ const path='/api/asset?path=classes%2FM%2FExample.swf';
+ const {handle:other}=await import('../netlify/api.mjs?other');
+ const get=(url,auth,c,k=key)=>other(request(url,auth,c),k,'assets',load,async()=>Buffer.from('FWS test'));
+ assert.equal(await (await get(path,token,cookie)).text(),'FWS test');
+ assert.equal((await get(path,token,'')).status,403);
+ assert.equal((await get(path,token,cookie,key+'x')).status,403);
+ assert.equal((await get(path.replace('Example','Other'),token,cookie)).status,403);
+ assert.equal((await get('/api/background?index=1',token,cookie)).status,403);
+});

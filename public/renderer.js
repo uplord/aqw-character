@@ -1009,8 +1009,17 @@ function createAnimatedScene(width=2200,height=1400){
  const foreground=capeEffects+'<g id="avatar" transform="'+rigTransform()+'">'+shadow+'<g id="rig-pose">'+poseMarkup(relativeFrame)+'</g></g>'+petMarkup();
  return r.document('<g transform="'+transform(cover)+'">'+bg+'</g><g transform="'+transform(fit)+'">'+foreground+'</g>',[0,0,width,height],width,height)
 }
-function viewerFetch(url){const token=document.querySelector('meta[name="viewer-token"]')?.content;if(!token)throw Error('Viewer session unavailable. Reload the page from your viewer server.');return fetch(url,{cache:'no-store',credentials:'same-origin',mode:'same-origin',headers:{'X-Viewer-Token':token}})}
-async function fetchJSON(url){const res=await viewerFetch(url);let data;try{data=await res.json()}catch(e){throw Error('The lookup server is not responding. Start the app using npm start.')}if(!res.ok)throw Error(data.error||'Could not load this character.');return data}
+let assetGrant='';
+async function viewerFetch(url){
+ const token=document.querySelector('meta[name="viewer-token"]')?.content;
+ if(!token)throw Error('Viewer session unavailable. Reload the page.');
+ const isAsset=/^\/api\/(asset|background)\?/.test(url);
+ const headers=url.startsWith('/api/')?{'X-Viewer-Token':isAsset&&assetGrant?assetGrant:token}:{};
+ const result=await fetch(url,{cache:'no-store',credentials:'same-origin',mode:'same-origin',headers});
+ if(url.startsWith('/api/v3/character?'))assetGrant=result.headers.get('X-Asset-Grant')||'';
+ return result;
+}
+async function fetchJSON(url){const res=await viewerFetch(url);let data;try{data=await res.json()}catch(e){if(res.status===429)throw Error('Too many requests. Please wait a minute.');throw Error('The lookup server is not responding. Check the API deployment.')}if(!res.ok)throw Error(data.error||'Could not load this character.');return data}
 async function profileAsset(slot,item,gender,loadCache=new Map()){if(!item)return null;let pending=loadCache.get(item.path);if(!pending){pending=(async()=>{const res=await viewerFetch('/api/asset?path='+encodeURIComponent(item.path));if(!res.ok){let data=await res.json().catch(()=>({}));throw Error(data.error||'Could not load '+item.name)}return SWF.parseSWF(await res.arrayBuffer(),item.path.split('/').pop())})();loadCache.set(item.path,pending)}let doc=await pending;doc={...doc};doc.symbolLink=item.link;doc.displayName=item.name;doc.gender=gender;doc.assetPath=item.path;doc.weaponType=item.type||(/^items\/gauntlets\//i.test(item.path)?'Gauntlet':/^items\/daggers\//i.test(item.path)?'Dagger':'');
  if(slot==='armor'){let parts=armorSymbols(doc);if(parts.chest===undefined)throw Error('The equipped armour does not contain compatible character parts.')}
  else if(!hasVectorArtwork(doc,slot==='background'?0:entry(doc))&&slot!=='weapon')throw Error('No supported vector artwork in any frame of '+item.name+'.');
