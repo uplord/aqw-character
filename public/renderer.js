@@ -542,8 +542,8 @@ function hideRearGlow(doc,child,trail){
  return trail.includes('backhand')&&doc.symbols?.get('DarkFrostBornDL_fla.Symbol95hand_57')===child.id&&child.id!==undefined;
 }
 function makeOptions(){let d=assets.body,armor=assets.armor,hair=assets.hair,cape=assets.cape,sword=assets.weapon,map=armorSymbols(armor),shoulderPlan=rearShoulderPlan(armor,map);let baseId=d.defs.get(d.symbols.get('AvatarMC'))?.frames[0].find(x=>x.name==='mcChar')?.id??126;let hide=new Set(['backhair','weaponOff','helm']);if(!visibility.cape)hide.add('cape');if(!visibility.weapon)hide.add('weapon');if(!visibility.hair)hide.add('hair');const armorChannels=new Set(activeColorRegions(armor,Object.values(map)).map(r=>r.channel)),hairChannels=new Set(activeColorRegions(hair,[entry(hair)]).map(r=>r.channel));const skinDeclared=armorChannels.has('skin'),hairSkinDeclared=hairChannels.has('skin'),eyeDeclared=armorChannels.has('eyes'),hairDeclared=hairChannels.has('hair');return {baseId,hide,trailKey:trail=>(trail.includes('head')?'h':'')+(trail.includes('backshoulder')?'s':''),shouldHide:(item,doc,id,trail=[])=>hideRearGlow(doc,item,trail)||doc===d&&id===baseId&&hide.has(item.name),regionColor:declaredRegionColor,outlineWeight:state.outlineWeight,symbolFrame:(doc,id,frame)=>doc.clickTimelines?.has(id)?0:frame,order:(doc,id,list,trail=[])=>{if(doc!==d||id!==baseId)return filterRearShoulder(doc,id,list,trail,shoulderPlan);const items=list.slice();const foot=items.findIndex(x=>x.name==='backfoot'),shin=items.findIndex(x=>x.name==='backshin');if(foot>=0&&shin>=0&&foot<shin){const [boot]=items.splice(foot,1);items.splice(shin,0,boot)}return orderRearArm(items)},replace:(item,doc,id)=>{if(doc===d&&id===baseId){if(PARTS[item.name]&&map[PARTS[item.name]]!==undefined)return {doc:armor,id:map[PARTS[item.name]]};if(item.name==='cape')return {doc:cape,id:entry(cape)};if(item.name==='weapon')return {doc:sword,id:entry(sword)}}},color:(cx,item,doc,id,level,trail,rep)=>doc===d&&id===baseId&&rep?CX:cx,overlay:(item,doc,id)=>doc===d&&id===baseId&&item.name==='head'&&visibility.hair?{doc:hair,id:entry(hair)}:null,smoothSeams:(doc,trail,style)=>doc===hair&&!!style.color&&hairPalette.has(style.color.slice(0,3).join(',')),frame:(childDoc,id,frame)=>childDoc===cape?0:frame,recolor:(raw,doc,id,trail)=>{let key=raw.slice(0,3).join(',');if((doc===armor&&!skinDeclared&&trail.includes('head')||doc===hair&&!hairSkinDeclared)&&skinPalette.has(key))return shifted(raw,[199,181,131],state.skin);if(doc===hair&&!hairDeclared&&hairPalette.has(key))return tintHair(raw,state.hair);if(doc===armor&&!eyeDeclared&&trail.includes('head')&&key==='208,255,48')return shifted(raw,[208,255,48],state.eyes);return raw}}}
-async function backgroundAsset(index,name){
- const res=await viewerFetch('/api/background?index='+encodeURIComponent(index));
+async function backgroundAsset(index,name,reader,path){
+ const res=reader?await reader(path):await viewerFetch('/api/background?index='+encodeURIComponent(index));
  if(!res.ok){let data=await res.json().catch(()=>({}));throw Error(res.status===404?'Background route not available; restart the server from this version.':data.error||'Background unavailable.')}
  const doc=await SWF.parseSWF(await res.arrayBuffer(),name||('Background '+index));
  doc.displayName=name||('Background '+index);return doc;
@@ -1020,15 +1020,15 @@ async function viewerFetch(url){
  return result;
 }
 async function fetchJSON(url){const res=await viewerFetch(url);let data;try{data=await res.json()}catch(e){if(res.status===429)throw Error('Too many requests. Please wait a minute.');throw Error('The lookup server is not responding. Check the API deployment.')}if(!res.ok)throw Error(data.error||'Could not load this character.');return data}
-async function profileAsset(slot,item,gender,loadCache=new Map()){if(!item)return null;let pending=loadCache.get(item.path);if(!pending){pending=(async()=>{const res=await viewerFetch('/api/asset?path='+encodeURIComponent(item.path));if(!res.ok){let data=await res.json().catch(()=>({}));throw Error(data.error||'Could not load '+item.name)}return SWF.parseSWF(await res.arrayBuffer(),item.path.split('/').pop())})();loadCache.set(item.path,pending)}let doc=await pending;doc={...doc};doc.symbolLink=item.link;doc.displayName=item.name;doc.gender=gender;doc.assetPath=item.path;doc.weaponType=item.type||(/^items\/gauntlets\//i.test(item.path)?'Gauntlet':/^items\/daggers\//i.test(item.path)?'Dagger':'');
+async function profileAsset(slot,item,gender,loadCache=new Map(),reader){if(!item)return null;let pending=loadCache.get(item.path);if(!pending){pending=(async()=>{const res=reader?await reader(item.path):await viewerFetch('/api/asset?path='+encodeURIComponent(item.path));if(!res.ok){let data=await res.json().catch(()=>({}));throw Error(data.error||'Could not load '+item.name)}return SWF.parseSWF(await res.arrayBuffer(),item.path.split('/').pop())})();loadCache.set(item.path,pending)}let doc=await pending;doc={...doc};doc.symbolLink=item.link;doc.displayName=item.name;doc.gender=gender;doc.assetPath=item.path;doc.weaponType=item.type||(/^items\/gauntlets\//i.test(item.path)?'Gauntlet':/^items\/daggers\//i.test(item.path)?'Dagger':'');
  if(slot==='armor'){let parts=armorSymbols(doc);if(parts.chest===undefined)throw Error('The equipped armour does not contain compatible character parts.')}
  else if(!hasVectorArtwork(doc,slot==='background'?0:entry(doc))&&slot!=='weapon')throw Error('No supported vector artwork in any frame of '+item.name+'.');
  return doc;
 }
-async function loadProfileBackground(info){
+async function loadProfileBackground(info,reader){
  const bg=info.background;
  if(!bg?.path)return defaultProfileBackground();
  const filename=bg.path.split('/').pop();
  if(filename===original.background?.name)return {...original.background,displayName:bg.name};
- return backgroundAsset(bg.index,bg.name);
+ return backgroundAsset(bg.index,bg.name,reader,bg.path);
 }

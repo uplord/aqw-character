@@ -332,18 +332,58 @@ async function settleLimited(tasks,limit=2){
   while(next<tasks.length){const i=next++;try{results[i]={status:'fulfilled',value:await tasks[i]()}}catch(reason){results[i]={status:'rejected',reason}}}
  }));return results;
 }
-async function lookup(name){
+const directAQW=$('direct-aqw'),savedPage=$('saved-page'),savedItems=$('saved-items');
+function updateAQWLink(){
+ $('aqw-page').href='https://account.aq.com/CharPage?id='+encodeURIComponent(input.value.trim());
+}
+input.addEventListener('input',updateAQWLink);
+async function showArtworkList(module,info){
+ const list=$('file-list');list.replaceChildren();
+ const note=document.createElement('p');note.textContent='Choose matching SWFs you have, or leave the file picker empty to try AQW directly. The armour is required.';
+ list.append(note);
+ for(const path of module.profilePaths(info)){
+  const link=document.createElement('a');
+  link.textContent=path.split('/').pop();link.href=module.artworkURL(path);
+  link.target='_blank';link.rel='noopener noreferrer';list.append(link);
+ }
+}
+savedPage.addEventListener('change',async()=>{
+ const page=savedPage.files[0];savedItems.value='';$('file-list').replaceChildren();setError('');
+ if(!page)return;
+ try{
+  const module=await import('./profile.js'),info=await module.readProfile('',page);
+  if(savedPage.files[0]!==page)return;
+  input.value=info.name;updateAQWLink();await showArtworkList(module,info);
+ }catch(e){setError(e.message)}
+});
+$('use-files').addEventListener('click',()=>{
+ const page=savedPage.files[0];
+ if(!page){setError('Choose a saved character page first.');return}
+ lookup(page.name,page);
+});
+async function lookup(name,page=null){
  name=name.trim();if(!name||busy)return;
+ const direct=!!page||directAQW.checked;
+ updateAQWLink();
  busy=true;const id=++lookupId;clearPreview();setError('');loadButton.disabled=true;loadButton.textContent='Loading…';input.setAttribute('aria-busy','true');
  showPlaceholder('Finding '+name+'…','Loading public profile and character artwork.',true);
  try{
-  const [sources,info]=await Promise.all([getSources(),fetchJSON('/api/v3/character?name='+encodeURIComponent(name))]);
+  let reader;
+  const getProfile=async()=>{
+   if(!direct)return fetchJSON('/api/v3/character?name='+encodeURIComponent(name));
+   const module=await import('./profile.js');
+   const profile=await module.readProfile(name,page);
+   reader=module.artworkReader(profile,page?savedItems.files:[]);
+   await showArtworkList(module,profile);
+   return profile;
+  };
+  const [sources,info]=await Promise.all([getSources(),getProfile()]);
   if(id!==lookupId)return;
   if(!info?.items?.armor||!info.colors)throw Error('This profile does not contain compatible character data.');
   original={body:sources.body};assets={body:sources.body};rig=sources.timeline;clip=rig.clips.find(c=>/^idle$/i.test(c.name));if(!clip)throw Error('The supplied source does not contain an idle animation.');relativeFrame=0;itemTime=0;
   showPlaceholder('Loading '+info.name+'…','Equipped items, colours and backdrop.',true);
   const loadCache=new Map();
-  const results=await settleLimited([...EQUIP_SLOTS.map(slot=>()=>profileAsset(slot,info.items[slot==='hair'?'head':slot],info.gender,loadCache)),()=>loadProfileBackground(info)]);loadCache.clear();
+  const results=await settleLimited([...EQUIP_SLOTS.map(slot=>()=>profileAsset(slot,info.items[slot==='hair'?'head':slot],info.gender,loadCache,reader)),()=>loadProfileBackground(info,reader)]);loadCache.clear();
   if(id!==lookupId)return;
   if(results[0].status==='rejected')throw Error('The armour could not be loaded: '+results[0].reason.message);
   const warnings=[...(info.warnings||[])];
@@ -361,12 +401,13 @@ async function lookup(name){
   current=info;profileColors=Object.fromEntries(COLOR_KEYS.map(k=>[k,state[k]]));syncColourControls();backgroundVisible=true;visibility.head=true;moveTarget.value='both';syncAnimations();renderPreview();syncVisibilityControls();syncTransformControls();syncPlaybackButton();
   $('profile-name').textContent=info.name;$('profile-meta').textContent=[info.level?'Level '+info.level:'',info.characterClass].filter(Boolean).join(' · ');$('profile-meta').hidden=!$('profile-meta').textContent;
   const profileURL=new URL('https://account.aq.com/CharPage');profileURL.searchParams.set('id',info.name);$('profile-link').href=profileURL.href;$('profile-link').hidden=false;
-  input.value=info.name;showWarnings(warnings);
-  const url=new URL(location.href);url.searchParams.set('player',info.name);history.replaceState(null,'',url);
+  input.value=info.name;updateAQWLink();showWarnings(warnings);
+  const url=new URL(location.href);if(page)url.searchParams.delete('player');else url.searchParams.set('player',info.name);history.replaceState(null,'',url);
   refreshExport();
   if(!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)startPlayback();
  }catch(err){
   if(id!==lookupId)return;
+  if(direct)$('file-help').open=true;
   clearPreview();setError(err.message||'Could not load this player.');showPlaceholder('No character loaded','Check the name or try again.');
  }finally{if(id===lookupId){busy=false;loadButton.disabled=false;loadButton.innerHTML='View character <span aria-hidden="true">→</span>';input.removeAttribute('aria-busy')}}
 }

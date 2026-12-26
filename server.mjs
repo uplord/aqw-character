@@ -4,25 +4,10 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.16.1';
+const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.17.0';
 const PROFILE_ORIGIN='https://account.aq.com',ASSET_ORIGIN='https://game.aq.com',ASSET_BASE='/game/gamefiles/';
-// Background indexes and filenames come from the supplied character viewer's
-// public profile format. Restrict background requests to this known directory/list.
-const BACKGROUND_FILES=['default','cp-doomwood.swf','cp-ledgermayne.swf','cp-lightguard.swf','cp-northernlights.swf','cp-sandsea.swf','cp-shadowfall.swf','cp-skyguard.swf','cp-void.swf','cp-yulgar.swf','cp-mogloween.swf','CP-Frostvale.swf','CP-Love.swf','cp-battleon2.swf','cp-chaos.swf','cp-river.swf','cp-whitemap.swf','CP-Underworld2r1.swf',...Array.from({length:18},(_,i)=>'cp-bg'+(18+i)+'.swf')];
-const BACKGROUND_DIR='etc/chardetail/bgs/';
-const BACKGROUND_PATHS=new Map(BACKGROUND_FILES.slice(1).map(f=>[(BACKGROUND_DIR+f).toLowerCase(),BACKGROUND_DIR+f]));
-export function backgroundByIndex(value){
- const str=String(value??'');if(!/^(?:0|[1-9][0-9]?)$/.test(str))return null;
- return profileBackground(Number(str).toString(36)).index===null?null:profileBackground(Number(str).toString(36));
-}
-export function profileBackground(code){
- const value=String(code??'0').trim();
- const index=/^[0-9a-z]$/i.test(value)?parseInt(value,36):-1;
- if(index===0)return {index:0,name:'Default background',path:null};
- const file=BACKGROUND_FILES[index];
- if(!file)return {index:null,name:'Default background',path:null,warning:'Unrecognised profile backdrop: '+value.slice(0,12)};
- return {index,name:file.replace(/\.swf$/i,''),path:BACKGROUND_DIR+file};
-}
+import {backgroundByIndex,profileBackground,parseCharPage,profileFromVars,validAssetPath,BACKGROUND_PATHS} from './public/profile.js';
+export {backgroundByIndex,profileBackground,parseCharPage,profileFromVars};
 const profileCache=new Map();
 // Bound actual Buffer bytes, not just item count. A large cache entry can
 // otherwise occupy as much memory as dozens of small equipment files.
@@ -46,42 +31,6 @@ const cacheSweep=setInterval(()=>{assetCache.prune();for(const [key,item] of pro
 const MAX_PROFILE=2_000_000,MAX_ASSET=25_000_000;
 function cachePut(cache,key,value,ttl,max){cache.set(key,{value,expires:Date.now()+ttl});while(cache.size>max)cache.delete(cache.keys().next().value)}
 function cacheRead(cache,key){let x=cache.get(key);if(x&&x.expires>Date.now())return x.value;if(x)cache.delete(key)}
-function decodeEntity(s){return s.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi,(m,x)=>{let lower=x.toLowerCase();if(lower.startsWith('#')){let n=lower.startsWith('#x')?parseInt(lower.slice(2),16):parseInt(lower.slice(1),10);return Number.isFinite(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):m}return {amp:'&',quot:'"',apos:"'",lt:'<',gt:'>',nbsp:' '}[lower]||m})}
-function parseAttrs(tag){let attrs={};for(const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))attrs[match[1].toLowerCase()]=decodeEntity(match[2]??match[3]);return attrs}
-export function parseCharPage(html){for(const match of html.matchAll(/<(?:param|embed)\b[^>]*>/gi)){let a=parseAttrs(match[0]);let raw=a.name?.toLowerCase()==='flashvars'?a.value:a.flashvars;if(raw){let vars=Object.fromEntries(new URLSearchParams(raw));if(vars.strName&&vars.strGender)return vars}}throw Object.assign(new Error('No public character data was found. Check the player name.'),{status:404})}
-function validAssetPath(s){if(typeof s!=='string'||s.length>350||!s.toLowerCase().endsWith('.swf')||s.includes('\\')||s.includes('%')||s.includes('?')||s.includes('#')||s.startsWith('/')||s.includes(':'))return false;if(BACKGROUND_PATHS.has(s.toLowerCase()))return true;let seg=s.split('/');return seg.length>=2&&['classes','hair','items'].includes(seg[0].toLowerCase())&&seg.every(x=>x.length&&x!=='.'&&x!=='..'&&!/[\x00-\x1f\x7f]/.test(x))}
-const SLOT_FIELDS={
- armor:{custom:['strCustArmor'],normal:['strClass','strArmor'],title:'strArmorName'},
- weapon:{custom:['strCustWeapon'],normal:['strWeapon'],title:'strWeaponName'},
- cape:{custom:['strCustCape'],normal:['strCape'],title:'strCapeName'},
- helm:{custom:['strCustHelm'],normal:['strHelm'],title:'strHelmName'},
- hair:{custom:[],normal:['strHair'],title:'strHairName'},
- pet:{custom:['strCustPet'],normal:['strPet'],title:'strPetName'},
- misc:{custom:['strCustMisc','strCustGround'],normal:['strMisc','strGround','strGroundItem'],title:'strMiscName'}
-};
-function present(value){return typeof value==='string'&&value.trim()&&!/^(none|null|undefined)$/i.test(value.trim())}
-function item(v,kind,gender){
- const config=SLOT_FIELDS[kind],prefix=[...config.custom,...config.normal].find(k=>present(v[k+'File']));
- if(!prefix)return null;
- let file=v[prefix+'File'].trim().replace(/^https:\/\/game\.aq\.com\/game\/gamefiles\//i,'').replace(/^\/?game\/gamefiles\//i,'');
- file=file.replace(/^\/(classes|hair|items)\//i,'$1/');
- const directories={armor:'classes/'+gender+'/',hair:'hair/'+gender+'/',pet:'items/pets/',misc:'items/grounds/',cape:'items/capes/',helm:'items/helms/'};
- if(!file.includes('/')&&directories[kind])file=directories[kind]+file;
- if(!validAssetPath(file))throw Error('Unsupported '+kind+' asset path.');
- return {path:file,name:(config.custom.includes(prefix)?v[prefix+'Name']:v[config.title]||v[prefix+'Name'])||file.split('/').pop(),link:v[prefix+'Link']||'',type:kind==='weapon'?v[prefix+'Type']||v.strWeaponType||'':''};
-}
-function colorHex(v,fallback){if(v==null||String(v).trim()==='')return fallback;const raw=String(v).trim();let n=/^#[a-f0-9]{6}$/i.test(raw)?parseInt(raw.slice(1),16):Number(raw);return Number.isInteger(n)&&n>=0&&n<=0xffffff?'#'+n.toString(16).padStart(6,'0'):fallback}
-export function profileFromVars(v){
- let gender=v.strGender.toUpperCase()==='F'?'F':'M';const warnings=[];
- const optional=kind=>{try{return item(v,kind,gender)}catch(e){warnings.push(e.message);return null}};
- const armor=item(v,'armor',gender);if(!armor)throw new Error('No compatible armour was listed on this profile.');
- const helm=optional('helm');
- const hair=optional('hair');
- const fields={skin:['intColorSkin','#c7b583'],hair:['intColorHair','#e8c028'],eyes:['intColorEye','#d0ff30'],base:['intColorBase','#495363'],trim:['intColorTrim','#0566c7'],accessory:['intColorAccessory','#d4a84a']};
- const colors={},missing=[];for(const [key,[field,fallback]] of Object.entries(fields)){let color=colorHex(v[field],null);if(color===null)missing.push(key);colors[key]=color??fallback}
- if(missing.length)warnings.push('Profile did not expose valid colours for '+missing.join(', ')+'; defaults used.');
- return {apiVersion:3,name:v.strName,gender,level:Number(v.intLevel)||null,characterClass:v.strClassName||'',items:{armor,weapon:optional('weapon'),cape:optional('cape'),head:helm||hair,pet:optional('pet'),misc:optional('misc')},headKind:helm?'Helm':'Hair',background:profileBackground(v.bgindex),colors,warnings};
-}
 function aqwFailure(code,message,status=502,upstreamStatus){
  return Object.assign(new Error(message),{aqwCode:code,status,upstreamStatus});
 }
@@ -91,7 +40,7 @@ async function fetchBuffer(url,maxBytes){
  let target=url;
  for(let hop=0;hop<=3;hop++){
   const response=await fetch(target,{signal,redirect:'manual',headers:{
-   'User-Agent':'AQWCharacterShare/1.16.1 (public profile viewer)',
+   'User-Agent':'AQWCharacterShare/1.17.0 (public profile viewer)',
    Accept:profile?'text/html,application/xhtml+xml':'application/octet-stream, */*'
   }});
   if([301,302,303,307,308].includes(response.status)){
@@ -139,6 +88,7 @@ const STATIC=new Map([
  ['/', ['index.html','text/html; charset=utf-8']],
  ['/index.html',['index.html','text/html; charset=utf-8']],
  ['/style.css',['style.css','text/css; charset=utf-8']],
+ ['/profile.js',['profile.js','text/javascript; charset=utf-8']],
  ['/renderer.js',['renderer.js','text/javascript; charset=utf-8']],
  ['/canvas-preview.js',['canvas-preview.js','text/javascript; charset=utf-8']],
  ['/app.js',['app.js','text/javascript; charset=utf-8']],
@@ -194,7 +144,7 @@ function securityHeaders(res){
  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
  res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Referrer-Policy','same-origin');
- res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://account.aq.com https://game.aq.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 }
 function rejectRate(res){res.setHeader('Retry-After','60');return send(res,429,{error:'Too many requests. Please try again in a minute.'})}
 export function createServer({siteOrigin=process.env.SITE_ORIGIN,loadCharacter=character,loadAsset=asset}={}){
