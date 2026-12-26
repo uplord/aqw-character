@@ -25,7 +25,7 @@ Requires Node.js 18.17+ (Node 22 or newer recommended). No npm dependencies to i
 
 The server fetches public profile data plus equipped items and renders compatible vector artwork and original embedded lossless bitmap fills locally in the browser; it does not execute ActionScript. The previous viewer's automatic attachment and custom-colour logic is retained. Authored RGB placement transforms are applied after filtered effects so fixed-colour glows and runes retain their source colours; additive blend mode and scale-aware repeated blur preserve brighter flame and eye effects; items without declared colour customization are not manually tinted. Authored glow strength, alpha, layer blending, and expanded blur extents are preserved where supported. Clipped overlay effects blend as a single composite against their underlying artwork; pure overlay-only capes blend directly with the backdrop. Original lossless SWF bitmap pixels are decoded and embedded into the exported SVG, including transparency and placement. Other image encodings and scripted effects may remain unsupported. Equipment nested timelines advance at the host character stage rate rather than the standalone SWF header rate; compatible labelled movement and idle sections are selected automatically. Capes use their own Jump section when present, or the Idle/Ready section for upright jumps; the Move section remains selected for walking. Background timelines advance at their own source frame rate. Static source geometry is reused between frames to reduce repeated SVG content. Linkage resolution accepts source filename revision suffixes and named back-hair exports. When an armour has no head symbol, the gender-appropriate original default face is placed behind the equipped helm or hair, including its eye-colour and idle-eye animation. Certain scripted effects, unusual equipment, and missing public attributes may still render incompletely; asset failures are shown below the image. No sign-in is required. The app is unofficial and not affiliated with Artix Entertainment.
 
-## Canvas preview (v1.16.0)
+## Canvas preview (v1.16.1)
 
 The preview uses **2× Canvas only**. The old renderer selector and SVG/1× display modes have been removed. The canvas follows the displayed width at 2× resolution up to 2640 × 1680, retaining source animations, equipment selection, camera, visibility, colours and placement controls. Artwork and effects are rasterized at the higher resolution, not enlarged from the lower-resolution bitmap. Solid colours, supported gradients and simple clip masks render through native Canvas paths. Effects-heavy equipment uses small self-contained SVG rasters per layer to retain the existing gradients, glows, colour transforms, masks and bitmap fills. The preview composites the layers in source pose order. Unchanged layers are reused, including when an authored timeline holds the same display list. Only one layer decode and one frame can be in flight; queued animation requests collapse into the latest pose.
 
@@ -35,7 +35,7 @@ Download and Share continue to render the exact committed source pose and select
 
 Compare memory in fresh browser tabs with the same character, the same playback setting, and the same visibility options. The high-resolution canvas is not a guarantee of low memory usage in every browser or on every outfit.
 
-## Memory use (v1.16.0)
+## Memory use (v1.16.1)
 
 - The browser keeps parsed equipment for the current player only; loading a new player releases the old canvas scene, equipment, and frame caches. The browser loads public/poses.json for the four selectable animations. To rebuild from a separate animation SWF, run node build-rig.mjs path/to/your.swf to regenerate the pose data.
 - Only two equipment/backdrop loads run at the same time. Reusable artwork is shared by exact rendered appearance; one global frame cache is capped at 2 million string code units and 48 frames rather than allocating a separate cache for each body part. Palette changes are coalesced during dragging and previous canvas layers are released before rebuilding.
@@ -66,7 +66,7 @@ The server now enforces:
 Run `npm test` for the API origin/session/asset gates, rate limits, profile normalization, frame capture, group placement, visibility, rendering and sharing tests.
 
 
-## v1.16.0 equipment notes
+## v1.16.1 equipment notes
 
 The snow golem stores its entire body in the head symbol, so the standalone head and hair controls are disabled while that morph is visible. Rider and golem use their own idle and walking sections. Zorbo loops four idle variations and skips its stationary stop during walking. Button-based equipment displays the resting artwork without executing scripts. The two supplied Alvaro effects approximate the glow using the accessory colour. DarkFrostBornDL suppresses its rear-hand effect according to its attachment condition.
 

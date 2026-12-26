@@ -38,6 +38,12 @@ export async function handle(req,key,kind,loadProfile=character,loadAsset=asset)
   const stream=new ReadableStream({start(controller){controller.enqueue(bytes);controller.close()}});
   return new Response(stream,{headers:{...common,'Content-Type':'application/octet-stream'}});
  }catch(e){
-  return fail(e.status===404?404:502,e.status===404?'Player or item not found.':'Could not load data from AQW. Try again shortly.');
+  const network=e.cause?.code||e.code;
+  const timeout=e.name==='TimeoutError'||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT'].includes(network);
+  const code=e.aqwCode||(timeout?'AQW_TIMEOUT':network?'AQW_CONNECTION':'VIEWER_ERROR');
+  const status=e.aqwCode?e.status:timeout?504:502;
+  const message=e.aqwCode?e.message:timeout?'The connection to AQW timed out.':network?'The viewer could not connect to AQW.':'The viewer could not process the response.';
+  console.error('Viewer lookup failed',JSON.stringify({kind,code,status,upstream:e.upstreamStatus,network,name:e.name,at:e.stack?.split('\n').find(line=>line.trim().startsWith('at '))?.trim().slice(0,180)}));
+  return Response.json({error:message+' ('+code+')',code},{status,headers:common});
  }
 }

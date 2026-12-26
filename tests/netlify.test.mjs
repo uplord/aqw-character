@@ -21,3 +21,25 @@ test('Netlify grant is bound to the profile, cookie and deployment',async()=>{
  assert.equal((await get(path.replace('Example','Other'),token,cookie)).status,403);
  assert.equal((await get('/api/background?index=1',token,cookie)).status,403);
 });
+
+test('Netlify lookup follows only AQW profile redirects and distinguishes upstream errors',async t=>{
+ const lookup=name=>handle(request('/api/v3/character?name='+name,'netlify-viewer'),key,'profile');
+ const calls=[];
+ const stub=t.mock.method(globalThis,'fetch',async url=>{
+  calls.push(url.toString());
+  if(calls.length===1)return new Response(null,{status:302,headers:{location:'/CharPage/?id=Uplord'}});
+  return new Response('<param name="flashvars" value="strName=Uplord&strGender=M&strClassFile=Example.swf">');
+ });
+ const result=await lookup('Uplord');
+ assert.equal(result.status,200);assert.equal((await result.json()).name,'Uplord');
+ assert.deepEqual(calls,['https://account.aq.com/CharPage?id=Uplord','https://account.aq.com/CharPage/?id=Uplord']);
+ stub.mock.mockImplementation(async()=>new Response(null,{status:302,headers:{location:'https://example.org/CharPage'}}));
+ assert.equal((await (await lookup('Other')).json()).code,'AQW_REDIRECT');
+ stub.mock.mockImplementation(async()=>new Response('private response body',{status:403}));
+ const denial=await (await lookup('Denied')).json();
+ assert.equal(denial.code,'AQW_HTTP_403');assert.doesNotMatch(denial.error,/private/);
+ stub.mock.mockImplementation(async()=>{throw new DOMException('Timed out','TimeoutError')});
+ assert.equal((await lookup('Timeout')).status,504);
+ stub.mock.mockImplementation(async()=>new Response('<html></html>'));
+ assert.equal((await (await lookup('Unknown')).json()).code,'AQW_PAGE_FORMAT');
+});

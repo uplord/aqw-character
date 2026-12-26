@@ -4,7 +4,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.16.0';
+const DIR=path.dirname(fileURLToPath(import.meta.url)),PORT=Number(process.env.PORT||4185),HOST=process.env.HOST||'127.0.0.1',VERSION='1.16.1';
 const PROFILE_ORIGIN='https://account.aq.com',ASSET_ORIGIN='https://game.aq.com',ASSET_BASE='/game/gamefiles/';
 // Background indexes and filenames come from the supplied character viewer's
 // public profile format. Restrict background requests to this known directory/list.
@@ -82,9 +82,54 @@ export function profileFromVars(v){
  if(missing.length)warnings.push('Profile did not expose valid colours for '+missing.join(', ')+'; defaults used.');
  return {apiVersion:3,name:v.strName,gender,level:Number(v.intLevel)||null,characterClass:v.strClassName||'',items:{armor,weapon:optional('weapon'),cape:optional('cape'),head:helm||hair,pet:optional('pet'),misc:optional('misc')},headKind:helm?'Helm':'Hair',background:profileBackground(v.bgindex),colors,warnings};
 }
-async function fetchBuffer(url,maxBytes){const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(16000),headers:{'User-Agent':'CharacterPreviewer/1.0 (local public character viewer)','Accept':'*/*'}});if(!r.ok)throw Object.assign(new Error('Upstream returned HTTP '+r.status),{status:r.status===404?404:502});const len=Number(r.headers.get('content-length'));if(len>maxBytes)throw new Error('Response is too large.');const reader=r.body.getReader(),chunks=[];let total=0;while(true){let {done,value}=await reader.read();if(done)break;total+=value.length;if(total>maxBytes){await reader.cancel();throw Error('Response is too large.')}chunks.push(Buffer.from(value.buffer,value.byteOffset,value.byteLength))}return Buffer.concat(chunks)}
+function aqwFailure(code,message,status=502,upstreamStatus){
+ return Object.assign(new Error(message),{aqwCode:code,status,upstreamStatus});
+}
+async function fetchBuffer(url,maxBytes){
+ const profile=url.origin===PROFILE_ORIGIN;
+ const signal=AbortSignal.timeout(16000);
+ let target=url;
+ for(let hop=0;hop<=3;hop++){
+  const response=await fetch(target,{signal,redirect:'manual',headers:{
+   'User-Agent':'AQWCharacterShare/1.16.1 (public profile viewer)',
+   Accept:profile?'text/html,application/xhtml+xml':'application/octet-stream, */*'
+  }});
+  if([301,302,303,307,308].includes(response.status)){
+   await response.body?.cancel();
+   const location=response.headers.get('location');
+   const next=location?new URL(location,target):null;
+   if(!next||next.origin!==url.origin||next.username||next.password||hop===3||
+      (profile?!/^\/charpage\/?$/i.test(next.pathname):!next.pathname.startsWith(ASSET_BASE))){
+    throw aqwFailure('AQW_REDIRECT','AQW returned an unexpected redirect.',502,response.status);
+   }
+   target=next;continue;
+  }
+  if(!response.ok){
+   await response.body?.cancel();
+   const n=response.status;
+   throw aqwFailure('AQW_HTTP_'+n,n===404?'Player or item not found.':n===429?'AQW is limiting requests. Please wait before trying again.':'AQW returned HTTP '+n+'.',n===404||n===429?n:502,n);
+  }
+  const tooLarge=()=>aqwFailure('AQW_SIZE','AQW response exceeded the size limit.',413);
+  if(Number(response.headers.get('content-length'))>maxBytes){await response.body?.cancel();throw tooLarge()}
+  if(!response.body)throw aqwFailure('AQW_EMPTY','AQW returned an empty response.');
+  const chunks=[];let total=0;
+  for await(const chunk of response.body){
+   total+=chunk.byteLength;if(total>maxBytes)throw tooLarge();
+   chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+ }
+}
 function send(res,status,value,type='application/json; charset=utf-8'){let body=Buffer.isBuffer(value)?value:type.includes('json')?JSON.stringify(value):value;res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Length':Buffer.byteLength(body)});res.end(body)}
-async function character(name,fresh=false){name=name?.trim();if(!name||name.length>60||/[\x00-\x1f\x7f]/.test(name))throw Object.assign(Error('Enter a valid player name.'),{status:400});const key=name.toLowerCase(),cached=fresh?null:cacheRead(profileCache,key);if(cached)return cached;const url=new URL('/CharPage',PROFILE_ORIGIN);url.searchParams.set('id',name);const html=(await fetchBuffer(url,MAX_PROFILE)).toString('utf8');const profile=profileFromVars(parseCharPage(html));cachePut(profileCache,key,profile,45_000,100);return profile}
+async function character(name,fresh=false){name=name?.trim();if(!name||name.length>60||/[\x00-\x1f\x7f]/.test(name))throw Object.assign(Error('Enter a valid player name.'),{status:400});const key=name.toLowerCase(),cached=fresh?null:cacheRead(profileCache,key);if(cached)return cached;const url=new URL('/CharPage',PROFILE_ORIGIN);url.searchParams.set('id',name);const html=(await fetchBuffer(url,MAX_PROFILE)).toString('utf8');let vars,profile;
+ try{vars=parseCharPage(html)}catch{
+  if(/player not found|character not found|no such character/i.test(html))throw aqwFailure('AQW_NOT_FOUND','Player not found.',404);
+  throw aqwFailure('AQW_PAGE_FORMAT','AQW did not return readable character data.');
+ }
+ try{profile=profileFromVars(vars)}catch{
+  throw aqwFailure('AQW_EQUIPMENT','AQW returned a profile without compatible armour data.');
+ }
+ cachePut(profileCache,key,profile,45_000,100);return profile}
 async function asset(assetPath){if(!validAssetPath(assetPath))throw Object.assign(Error('Only public game SWF asset paths are allowed.'),{status:400});assetPath=BACKGROUND_PATHS.get(assetPath.toLowerCase())||assetPath;const cached=assetCache.get(assetPath);if(cached)return cached;
  if(assetInFlight.has(assetPath))return assetInFlight.get(assetPath);
  const pending=(async()=>{const url=new URL(ASSET_BASE+assetPath.split('/').map(encodeURIComponent).join('/'),ASSET_ORIGIN);const bytes=await fetchBuffer(url,MAX_ASSET);if(bytes.length<8||!['CWS','FWS','ZWS'].includes(bytes.subarray(0,3).toString('ascii')))throw Error('The server did not return a SWF for this asset.');assetCache.set(assetPath,bytes,300_000);return bytes})();
